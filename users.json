@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-18T14:02:13.827Z",
+  "updatedAt": "2026-12-18T14:02:46.297Z",
   "users": [
     {
       "loginId": "01931626310",
@@ -12,17 +12,6 @@
       "hash": "jIPBjca8Jdg9juc1o9qwfgs/3uKV89MUCGXyGM6q8dM=",
       "iterations": 100000,
       "createdAt": "2026-12-18T12:50:00.000Z"
-    },
-    {
-      "loginId": "123",
-      "name": "b",
-      "role": "user",
-      "active": true,
-      "expiresAt": null,
-      "salt": "W7jVSF5fvCNtLdrvWfji2w==",
-      "hash": "LZ7NM37p2Cgcxu8QJV9UB8Fx5sGTZ9sqYGYE9ti3pv8=",
-      "iterations": 100000,
-      "createdAt": "2026-12-18T13:54:37.400Z"
     },
     {
       "loginId": "01855687764",
