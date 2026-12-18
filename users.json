@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-18T13:54:38.295Z",
+  "updatedAt": "2026-12-18T14:02:13.827Z",
   "users": [
     {
       "loginId": "01931626310",
@@ -23,6 +23,17 @@
       "hash": "LZ7NM37p2Cgcxu8QJV9UB8Fx5sGTZ9sqYGYE9ti3pv8=",
       "iterations": 100000,
       "createdAt": "2026-12-18T13:54:37.400Z"
+    },
+    {
+      "loginId": "01855687764",
+      "name": "Jyoti",
+      "role": "user",
+      "active": true,
+      "expiresAt": "2026-12-31T23:59:59.999Z",
+      "salt": "JRYPJYSugJZL3cTLci3C5A==",
+      "hash": "w2IfugPG3hFLCn22qsCEqhBX68V1XUPB2k2LEHg7OMo=",
+      "iterations": 100000,
+      "createdAt": "2026-12-18T14:02:12.668Z"
     }
   ]
 }
