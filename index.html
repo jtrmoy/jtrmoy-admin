@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>jtrmoy Admin Panel</title>
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">jtrmoy <span>Admin Panel</span></div>
+    <button id="signOutBtn" class="btn ghost hidden">Sign out</button>
+  </header>
+
+  <main>
+    <!-- Login gate -->
+    <section id="loginView" class="card narrow hidden">
+      <h1>Admin sign in</h1>
+      <p class="muted">Sign in with an active administrator account from <code>users.json</code>.</p>
+      <form id="loginForm" autocomplete="off">
+        <label for="loginId">Login ID</label>
+        <input id="loginId" type="text" autocomplete="username" required>
+        <label for="loginPw">Password</label>
+        <input id="loginPw" type="password" autocomplete="current-password" required>
+        <p id="loginMsg" class="msg error" role="alert"></p>
+        <button type="submit" class="btn primary full">Sign in</button>
+      </form>
+    </section>
+
+    <!-- Dashboard -->
+    <section id="appView" class="hidden">
+      <section class="card" id="ghCard">
+        <h2>GitHub connection</h2>
+        <p class="muted small">The token is stored only in this browser's localStorage. It is never written to the repository.</p>
+        <div class="grid3">
+          <div><label for="ghOwner">Owner</label><input id="ghOwner" type="text" placeholder="your-username"></div>
+          <div><label for="ghRepo">Repository</label><input id="ghRepo" type="text" placeholder="jtrmoy-admin"></div>
+          <div><label for="ghBranch">Branch</label><input id="ghBranch" type="text" value="main"></div>
+        </div>
+        <div id="pathWrap">
+          <label for="ghPath">Path of users.json in the repository</label>
+          <input id="ghPath" type="text" value="users.json">
+        </div>
+        <label for="ghToken">Fine-grained personal access token</label>
+        <input id="ghToken" type="password" autocomplete="off" placeholder="github_pat_...">
+        <p class="muted small">
+          1. GitHub &rarr; Settings &rarr; Developer settings &rarr; Fine-grained tokens &rarr; Generate new token; under Repository access choose <em>Only select repositories</em> and pick this repo.<br>
+          2. Under Permissions set <em>Contents: Read and write</em>, generate the token and paste it here.
+        </p>
+        <div class="row">
+          <button id="ghSaveBtn" class="btn primary">Save connection</button>
+          <button id="ghTestBtn" class="btn secondary">Test connection</button>
+          <button id="ghForgetBtn" class="btn ghost">Forget token</button>
+        </div>
+        <p id="ghMsg" class="msg" role="status"></p>
+      </section>
+
+      <section class="stats">
+        <div class="stat"><span id="statTotal">0</span><label>Total users</label></div>
+        <div class="stat ok"><span id="statActive">0</span><label>Active</label></div>
+        <div class="stat bad"><span id="statInactive">0</span><label>Disabled / expired</label></div>
+      </section>
+
+      <section class="card">
+        <div class="row between">
+          <h2>Users</h2>
+          <div class="row">
+            <button id="reloadBtn" class="btn secondary">Reload users.json</button>
+            <button id="downloadBtn" class="btn secondary">Download users.json</button>
+            <button id="addBtn" class="btn primary">Add user</button>
+          </div>
+        </div>
+        <p id="saveMsg" class="msg" role="status"></p>
+        <p class="muted small">Without a token, make your changes, click <em>Download users.json</em> and upload the file to the repository on GitHub (Add file &rarr; Upload files, same name) to replace it.</p>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th>Login ID</th><th>Name</th><th>Role</th><th>Status</th><th>Expires</th><th>Created</th><th>Actions</th></tr></thead>
+            <tbody id="userRows"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <!-- Add / edit dialog -->
+  <dialog id="userDialog">
+    <form id="userForm" method="dialog" autocomplete="off">
+      <h2 id="dialogTitle">Add user</h2>
+      <label for="fLoginId">Login ID</label>
+      <input id="fLoginId" type="text" required>
+      <label for="fName">Name</label>
+      <input id="fName" type="text">
+      <label for="fRole">Role</label>
+      <select id="fRole"><option value="user">User</option><option value="admin">Admin</option></select>
+      <label for="fPw">Password <span id="pwHint" class="muted small"></span></label>
+      <input id="fPw" type="password" autocomplete="new-password" minlength="6">
+      <label for="fPw2">Confirm password</label>
+      <input id="fPw2" type="password" autocomplete="new-password" minlength="6">
+      <label for="fExpiry">Expiry date (leave empty for no expiry; access ends at the end of this day, UTC)</label>
+      <input id="fExpiry" type="date">
+      <label class="check"><input id="fActive" type="checkbox" checked> Active</label>
+      <p id="dialogMsg" class="msg error" role="alert"></p>
+      <div class="row end">
+        <button type="button" id="dialogCancel" class="btn ghost">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="admin.js"></script>
+</body>
+</html>
