@@ -85,12 +85,16 @@ import javax.swing.SwingUtilities
 
 fun main(args: Array<String>) {
     StartupLog.install()
+    StartupLog.write("args ${args.joinToString(" | ")}")
+    val launchFile = args.firstOrNull { it.isNotBlank() && !it.startsWith("-") }
     if (!SingleInstance.acquire()) {
+        OpenRequest.offer(launchFile)
         StartupLog.write("exiting second launch")
         return
     }
+    installOpenFileHandler()
     try {
-        startUi(args)
+        startUi(launchFile)
     } catch (error: Throwable) {
         StartupLog.write("startup failed", error)
         throw error
@@ -99,7 +103,21 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun startUi(args: Array<String>) = application {
+private fun installOpenFileHandler() {
+    runCatching {
+        if (!java.awt.Desktop.isDesktopSupported()) return
+        val desktop = java.awt.Desktop.getDesktop()
+        if (desktop.isSupported(java.awt.Desktop.Action.APP_OPEN_FILE)) {
+            desktop.setOpenFileHandler { event ->
+                val file = event.files.firstOrNull()
+                StartupLog.write("open-with ${file?.absolutePath}")
+                if (file != null) OpenRequest.offer(file.absolutePath)
+            }
+        }
+    }.onFailure { StartupLog.write("open-file handler failed", it) }
+}
+
+private fun startUi(launchFile: String?) = application {
     val settingsStore = remember { DesktopSettings() }
     var settings by remember { mutableStateOf(settingsStore.load()) }
     val resume = remember { ResumeStore() }
@@ -112,7 +130,20 @@ private fun startUi(args: Array<String>) = application {
         scanning = false
         StartupLog.write("library scan finished, ${videos.size} videos")
     }
-    var playing by remember { mutableStateOf<PlayTarget?>(args.firstOrNull()?.let { PlayTarget(it, File(it).name) }) }
+    var playing by remember {
+        mutableStateOf(launchFile?.let { PlayTarget(File(it).absolutePath, File(it).name) })
+    }
+    LaunchedEffect(Unit) {
+        if (playing != null) StartupLog.write("launch file ${playing?.uri}")
+        while (true) {
+            val requested = OpenRequest.take()
+            if (requested != null) {
+                StartupLog.write("opening requested file $requested")
+                playing = PlayTarget(File(requested).absolutePath, File(requested).name)
+            }
+            delay(250)
+        }
+    }
     var showSettings by remember { mutableStateOf(false) }
     var showLink by remember { mutableStateOf(false) }
     var linkError by remember { mutableStateOf<String?>(null) }
@@ -350,22 +381,27 @@ private fun PlayerPane(
     val focus = remember { FocusRequester() }
 
     DisposableEffect(Unit) {
-        MacNative.prepareVulkan()
-        val view = if (MacNative.isMac()) MacNative.attachVideoView() else null
-        macView = view
-        // Create mpv off the AppKit main thread. Embedded macvk can deadlock if the main thread waits.
+        // Software frames are drawn by Compose. A Metal child view sits above that image,
+        // so a failed embedded mpv init leaves a black overlay and playback looks dead.
+        macView = null
+        StartupLog.write("playback start ${target.uri}")
         Thread {
-            val created = runCatching { MpvPlayer(view, settings.decoderMode) }.getOrElse {
-                if (view != null) runCatching { MpvPlayer(null, settings.decoderMode) }.getOrNull() else null
+            val created = runCatching { MpvPlayer(null, settings.decoderMode) }.getOrElse { failure ->
+                StartupLog.write("mpv create failed", failure)
+                null
             }
             player = created
-            if (created == null) error = "Could not load the bundled playback engine."
+            if (created == null) {
+                error = "Could not load the bundled playback engine."
+                StartupLog.write("playback engine unavailable")
+            } else {
+                StartupLog.write("playback engine ready metal=${created.metalOutput}")
+            }
         }.start()
         onDispose {
             val created = player
             Thread {
                 created?.close()
-                if (view != null) MacNative.detachVideoView(view)
             }.start()
         }
     }
@@ -373,6 +409,7 @@ private fun PlayerPane(
     LaunchedEffect(player, target.uri) {
         val mpv = player ?: return@LaunchedEffect
         withContext(Dispatchers.Default) {
+            StartupLog.write("loadfile begin ${target.uri}")
             mpv.open(target.uri, settings.userAgent)
             mpv.setSpeed(settings.defaultSpeed)
             mpv.setSubtitleStyle(settings.subtitleSize, settings.subtitleEncoding)
@@ -390,11 +427,16 @@ private fun PlayerPane(
         val mpv = player ?: return@LaunchedEffect
         while (true) {
             withContext(Dispatchers.Default) {
+                mpv.drainEvents()
                 position = mpv.positionMs()
                 duration = mpv.durationMs()
                 paused = mpv.paused()
                 if (!mpv.metalOutput) {
-                    frame = mpv.renderFrame(viewWidth, viewHeight)
+                    val rendered = mpv.renderFrame(viewWidth, viewHeight)
+                    if (rendered != null && frame == null) {
+                        StartupLog.write("first frame rendered ${rendered.width}x${rendered.height} position=${position}ms")
+                    }
+                    frame = rendered
                 }
                 val end = abEnd
                 val start = abStart
@@ -404,6 +446,9 @@ private fun PlayerPane(
                     sleepUntil = 0
                 }
                 if (settings.resumePlayback) resume.save(target.uri, position, duration)
+            }
+            if (position > 0 && position / 1000 != (position - 8) / 1000) {
+                StartupLog.write("playback position=${position}ms duration=${duration}ms paused=$paused frame=${frame != null}")
             }
             // Poll near the display refresh. mpv paces presented frames to the display link.
             delay(8)

@@ -48,6 +48,25 @@ object StartupLog {
     }
 }
 
+object OpenRequest {
+    fun file(): File = File(StartupLog.dir(), "open-request.txt")
+
+    fun offer(path: String?) {
+        val value = path?.trim().orEmpty()
+        if (value.isEmpty()) return
+        file().writeText(value)
+        StartupLog.write("queued open request $value")
+    }
+
+    fun take(): String? {
+        val request = file()
+        if (!request.isFile) return null
+        val value = request.readText().trim()
+        request.delete()
+        return value.ifEmpty { null }
+    }
+}
+
 object SingleInstance {
     private var raf: RandomAccessFile? = null
     private var channel: FileChannel? = null

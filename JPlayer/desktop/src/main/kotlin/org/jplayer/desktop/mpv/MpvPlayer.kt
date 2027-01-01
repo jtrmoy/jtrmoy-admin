@@ -39,7 +39,11 @@ class MpvPlayer(
             "HARDWARE" -> if (metalOutput || isMac()) "videotoolbox" else "auto"
             else -> if (isMac()) "videotoolbox" else "auto"
         }
-        lib.mpv_set_option_string(handle, "hwdec", hwdec)
+        // Software frames are copied out of mpv. Hardware frames can stay on the GPU and never
+        // reach the Compose image, which looks like playback that never starts.
+        val software = !metalOutput
+        val decode = if (software) "no" else hwdec
+        lib.mpv_set_option_string(handle, "hwdec", decode)
         lib.mpv_set_option_string(handle, "hwdec-codecs", "h264,hevc,prores,av1,vp9")
         if (metalOutput) {
             // gpu-next on macvk presents through a CAMetalLayer backed by Metal.
@@ -56,7 +60,12 @@ class MpvPlayer(
         } else {
             lib.mpv_set_option_string(handle, "vo", "libmpv")
         }
-        check(lib.mpv_initialize(handle) >= 0) { "mpv_initialize failed" }
+        org.jplayer.desktop.StartupLog.write(
+            "mpv init metal=$metalOutput hwdec=$decode vo=${if (metalOutput) "gpu-next" else "libmpv"} view=${macView?.let { Pointer.nativeValue(it) }}",
+        )
+        val initialized = lib.mpv_initialize(handle)
+        org.jplayer.desktop.StartupLog.write("mpv_initialize result=$initialized ${errorText(initialized)}")
+        check(initialized >= 0) { "mpv_initialize failed: ${errorText(initialized)}" }
         if (!metalOutput) createRenderer()
     }
 
@@ -66,8 +75,23 @@ class MpvPlayer(
     }
 
     fun open(target: String, userAgent: String) {
-        lib.mpv_set_property_string(handle, "user-agent", userAgent)
-        lib.mpv_command_string(handle, "loadfile ${quote(target)} replace")
+        val resolved = resolveTarget(target)
+        org.jplayer.desktop.StartupLog.write("open file $resolved exists=${File(resolved).isFile}")
+        val agent = lib.mpv_set_property_string(handle, "user-agent", userAgent)
+        org.jplayer.desktop.StartupLog.write("mpv user-agent result=$agent ${errorText(agent)}")
+        val loaded = lib.mpv_command_string(handle, "loadfile ${quote(resolved)} replace")
+        org.jplayer.desktop.StartupLog.write("mpv_command loadfile result=$loaded ${errorText(loaded)}")
+        drainEvents()
+    }
+
+    fun drainEvents() {
+        while (true) {
+            val event = lib.mpv_wait_event(handle, 0.0) ?: break
+            val id = event.getInt(0)
+            if (id == 0) break
+            val error = event.getInt(4)
+            org.jplayer.desktop.StartupLog.write("mpv event id=$id error=$error ${errorText(error)}")
+        }
     }
 
     fun setPaused(paused: Boolean) {
@@ -150,7 +174,10 @@ class MpvPlayer(
             20 to pixels,
         )
         val result = api.mpv_render_context_render(renderer, params)
-        if (result < 0) return null
+        if (result < 0) {
+            org.jplayer.desktop.StartupLog.write("mpv_render_context_render result=$result ${errorText(result)}")
+            return null
+        }
         val image = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
         val dest = (image.raster.dataBuffer as DataBufferInt).data
         var offset = 0
@@ -172,14 +199,31 @@ class MpvPlayer(
     }
 
     private fun createRenderer() {
-        val api = renderLib ?: return
+        val api = renderLib
+        if (api == null) {
+            org.jplayer.desktop.StartupLog.write("mpv render library was not loaded")
+            return
+        }
         val apiType = Memory(16)
         apiType.setString(0, "sw")
         val params = renderParams(1 to apiType)
         val out = Memory(Native.POINTER_SIZE.toLong())
-        if (api.mpv_render_context_create(out, handle, params) >= 0) {
+        val created = api.mpv_render_context_create(out, handle, params)
+        org.jplayer.desktop.StartupLog.write("mpv_render_context_create result=$created ${errorText(created)}")
+        if (created >= 0) {
             render = out.getPointer(0)
         }
+    }
+
+    private fun errorText(code: Int): String {
+        if (code >= 0) return "ok"
+        return lib.mpv_error_string(code) ?: "error $code"
+    }
+
+    private fun resolveTarget(target: String): String {
+        if (target.contains("://")) return target
+        val file = File(target)
+        return if (file.isFile) file.absolutePath else target
     }
 
     private fun renderParams(vararg entries: Pair<Int, Pointer>): Pointer {
@@ -222,6 +266,8 @@ interface MpvRenderLib : Library {
                 val win = File(dir, "libmpv-2.dll")
                 if (win.exists()) return Native.load(win.absolutePath, MpvRenderLib::class.java)
             }
+            val absolute = dir?.let { MpvLib.bundledLibrary(it) }
+            if (absolute != null) return Native.load(absolute.absolutePath, MpvRenderLib::class.java)
             return Native.load("mpv", MpvRenderLib::class.java)
         }
     }

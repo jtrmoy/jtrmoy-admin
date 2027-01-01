@@ -17,6 +17,8 @@ interface MpvLib : Library {
     fun mpv_free(data: Pointer)
     fun mpv_get_property(ctx: Pointer, name: String, format: Int, data: Pointer): Int
     fun mpv_set_property(ctx: Pointer, name: String, format: Int, data: Pointer): Int
+    fun mpv_wait_event(ctx: Pointer, timeout: Double): Pointer?
+    fun mpv_error_string(error: Int): String?
 
     companion object {
         const val FORMAT_FLAG = 3
@@ -25,24 +27,46 @@ interface MpvLib : Library {
 
         fun load(): MpvLib {
             val dir = nativeDir()
+            org.jplayer.desktop.StartupLog.write(
+                "libmpv search resources=${System.getProperty("compose.application.resources.dir")} dir=${dir?.absolutePath}",
+            )
             if (dir != null) {
                 System.setProperty("jna.library.path", dir.absolutePath)
-                val os = System.getProperty("os.name").lowercase()
-                if (os.contains("mac")) {
-                    // Dependent dylibs sit next to libmpv and use @loader_path.
-                    runCatching { Native.load(File(dir, "libmpv.2.dylib").absolutePath, MpvLib::class.java) }
+                val absolute = bundledLibrary(dir)
+                if (absolute != null) {
+                    return try {
+                        Native.load(absolute.absolutePath, MpvLib::class.java).also {
+                            org.jplayer.desktop.StartupLog.write("libmpv loaded ${absolute.absolutePath}")
+                        }
+                    } catch (error: Throwable) {
+                        org.jplayer.desktop.StartupLog.write("libmpv absolute load failed ${absolute.absolutePath}", error)
+                        throw IllegalStateException("Could not load bundled libmpv", error)
+                    }
                 }
             }
             val names = listOf("mpv", "libmpv", "mpv-2", "libmpv.2")
             var last: Throwable? = null
             for (name in names) {
                 try {
-                    return Native.load(name, MpvLib::class.java)
+                    return Native.load(name, MpvLib::class.java).also {
+                        org.jplayer.desktop.StartupLog.write("libmpv loaded by name $name")
+                    }
                 } catch (error: Throwable) {
                     last = error
+                    org.jplayer.desktop.StartupLog.write("libmpv name $name failed: ${error.message}")
                 }
             }
             throw IllegalStateException("Could not load bundled libmpv", last)
+        }
+
+        fun bundledLibrary(dir: File): File? {
+            val os = System.getProperty("os.name").lowercase()
+            val names = when {
+                os.contains("win") -> listOf("libmpv-2.dll", "mpv-2.dll")
+                os.contains("mac") -> listOf("libmpv.2.dylib", "libmpv.dylib")
+                else -> listOf("libmpv.so.2", "libmpv.so")
+            }
+            return names.map { File(dir, it) }.firstOrNull { it.isFile }
         }
 
         fun nativeDir(): File? {
@@ -59,11 +83,12 @@ interface MpvLib : Library {
                 File("desktop/natives/$sub"),
                 File("natives/$sub"),
             )
-            return candidates.firstOrNull { dir ->
-                dir.isDirectory && dir.listFiles()?.any { file ->
-                    file.name.contains("mpv", ignoreCase = true)
-                } == true
+            candidates.forEach { dir ->
+                org.jplayer.desktop.StartupLog.write(
+                    "libmpv candidate ${dir.absolutePath} exists=${dir.isDirectory} lib=${bundledLibrary(dir)?.name}",
+                )
             }
+            return candidates.firstOrNull { dir -> dir.isDirectory && bundledLibrary(dir) != null }
         }
     }
 }
