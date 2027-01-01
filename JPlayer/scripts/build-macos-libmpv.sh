@@ -98,8 +98,10 @@ for extra in [
             copied.append(dest)
 
 for dest in copied:
-    subprocess.check_call(["lipo", dest, "-thin", "arm64", "-output", dest + ".arm64"])
-    os.replace(dest + ".arm64", dest)
+    archs = subprocess.check_output(["lipo", "-archs", dest], text=True).strip()
+    if archs != "arm64":
+        subprocess.check_call(["lipo", dest, "-thin", "arm64", "-output", dest + ".arm64"])
+        os.replace(dest + ".arm64", dest)
     subprocess.check_call(["install_name_tool", "-id", "@loader_path/" + os.path.basename(dest), dest])
     text = subprocess.check_output(["otool", "-L", dest], text=True)
     for line in text.splitlines()[1:]:

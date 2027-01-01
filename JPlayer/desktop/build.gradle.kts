@@ -19,15 +19,30 @@ compose.desktop {
     application {
         mainClass = "org.jplayer.desktop.MainKt"
         jvmArgs += listOf(
-            "-Xms128m",
+            "-Xms64m",
             "-Xmx512m",
-            "-XX:+UseZGC",
-            "-XX:+ZGenerational",
+            "-XX:+UseG1GC",
         )
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe)
+            includeAllModules = true
+            modules(
+                "java.base",
+                "java.desktop",
+                "java.datatransfer",
+                "java.xml",
+                "java.prefs",
+                "java.logging",
+                "java.naming",
+                "java.management",
+                "java.instrument",
+                "jdk.unsupported",
+                "jdk.crypto.ec",
+                "jdk.zipfs",
+                "jdk.accessibility",
+            )
             packageName = "JPlayer"
-            packageVersion = "1.1.0"
+            packageVersion = "1.1.1"
             description = "JPlayer video player"
             vendor = "Jyotirmoy Mondal"
             copyright = "© 2027 Jyotirmoy Mondal"

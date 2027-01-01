@@ -83,11 +83,35 @@ import java.awt.image.BufferedImage
 import java.io.File
 import javax.swing.SwingUtilities
 
-fun main(args: Array<String>) = application {
+fun main(args: Array<String>) {
+    StartupLog.install()
+    if (!SingleInstance.acquire()) {
+        StartupLog.write("exiting second launch")
+        return
+    }
+    try {
+        startUi(args)
+    } catch (error: Throwable) {
+        StartupLog.write("startup failed", error)
+        throw error
+    } finally {
+        SingleInstance.release()
+    }
+}
+
+private fun startUi(args: Array<String>) = application {
     val settingsStore = remember { DesktopSettings() }
     var settings by remember { mutableStateOf(settingsStore.load()) }
     val resume = remember { ResumeStore() }
-    var videos by remember { mutableStateOf(scanLibrary(settings)) }
+    var videos by remember { mutableStateOf(emptyList<DesktopVideo>()) }
+    var scanning by remember { mutableStateOf(true) }
+    var scanEpoch by remember { mutableStateOf(0) }
+    LaunchedEffect(scanEpoch, settings.showHiddenFolders, settings.excludedFolders) {
+        scanning = true
+        videos = withContext(Dispatchers.IO) { scanLibrary(settings) }
+        scanning = false
+        StartupLog.write("library scan finished, ${videos.size} videos")
+    }
     var playing by remember { mutableStateOf<PlayTarget?>(args.firstOrNull()?.let { PlayTarget(it, File(it).name) }) }
     var showSettings by remember { mutableStateOf(false) }
     var showLink by remember { mutableStateOf(false) }
@@ -96,7 +120,10 @@ fun main(args: Array<String>) = application {
     val mac = System.getProperty("os.name").lowercase().contains("mac")
 
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = {
+            StartupLog.write("window close")
+            exitApplication()
+        },
         title = "JPlayer",
         state = windowState,
         onPreviewKeyEvent = { event ->
@@ -116,6 +143,9 @@ fun main(args: Array<String>) = application {
         },
     ) {
         LaunchedEffect(window) {
+            window.isVisible = true
+            window.toFront()
+            StartupLog.write("window shown")
             window.dropTarget = object : DropTarget() {
                 override fun drop(event: DropTargetDropEvent) {
                     event.acceptDrop(DnDConstants.ACTION_COPY)
@@ -135,7 +165,9 @@ fun main(args: Array<String>) = application {
                         onChange = {
                             settings = it
                             settingsStore.save(it)
-                            videos = scanLibrary(it)
+                            videos = emptyList()
+                            scanning = true
+                            scanEpoch++
                         },
                     )
                     playing != null -> PlayerPane(
@@ -154,6 +186,7 @@ fun main(args: Array<String>) = application {
                     )
                     else -> LibraryPane(
                         videos = videos,
+                        scanning = scanning,
                         settings = settings,
                         resume = resume,
                         onOpen = { playing = PlayTarget(it.file.absolutePath, it.file.name) },
@@ -168,7 +201,11 @@ fun main(args: Array<String>) = application {
                         },
                         onLink = { showLink = true },
                         onSettings = { showSettings = true },
-                        onRefresh = { videos = scanLibrary(settings) },
+                        onRefresh = {
+                            scanning = true
+                            videos = emptyList()
+                            scanEpoch++
+                        },
                     )
                 }
             }
@@ -205,6 +242,7 @@ data class PlayTarget(val uri: String, val title: String)
 @Composable
 private fun LibraryPane(
     videos: List<DesktopVideo>,
+    scanning: Boolean,
     settings: AppSettings,
     resume: ResumeStore,
     onOpen: (DesktopVideo) -> Unit,
@@ -230,6 +268,9 @@ private fun LibraryPane(
         Row(Modifier.padding(8.dp)) {
             TextButton(onClick = { all = false; folder = null }) { Text("Folders") }
             TextButton(onClick = { all = true; folder = null }) { Text("All videos") }
+        }
+        if (scanning) {
+            Text("Scanning library…", color = Color.White, modifier = Modifier.padding(14.dp))
         }
         if (!all && folder == null) {
             LazyColumn {

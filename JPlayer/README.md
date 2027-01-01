@@ -4,7 +4,7 @@ JPlayer is an open-source video player for Android, Windows, and macOS. The libr
 
 Developed by Jyotirmoy Mondal.
 
-The Android release is tuned for the OnePlus 10 Pro and ships arm64-v8a only. Desktop builds are Windows x64 and macOS universal (Apple Silicon and Intel).
+The Android release is tuned for the OnePlus 10 Pro and ships arm64-v8a only. Desktop builds are Windows x64 and macOS on Apple Silicon.
 
 ## Features
 
@@ -30,7 +30,7 @@ Android requests `INTERNET` for that user-initiated playback. It does not reques
 - Drop a video file onto the window, or use Open.
 - Windows and macOS packages register JPlayer as a viewer for common video files.
 
-Desktop playback uses libmpv through JNA. libmpv was chosen because one engine covers local files, unusual codecs, HLS, DASH, RTSP, and RTMP, and the native libraries can be bundled so the app runs without a separate mpv or VLC install. The Windows package includes `libmpv-2.dll`. The macOS package includes the universal libmpv dylibs.
+Desktop playback uses libmpv through JNA. libmpv was chosen because one engine covers local files, unusual codecs, HLS, DASH, RTSP, and RTMP, and the native libraries can be bundled so the app runs without a separate mpv or VLC install. The Windows package includes `libmpv-2.dll`. The macOS package includes arm64 libmpv dylibs. The window opens before the library scan, and startup failures are written to `%LOCALAPPDATA%\JPlayer\jplayer.log` on Windows.
 
 ## Android
 
@@ -64,7 +64,7 @@ Android playback uses AndroidX Media3. Extra audio formats use the LGPL Media3 F
 ./gradlew :desktop:packageMsi :desktop:packageExe :desktop:packageDmg
 ```
 
-`packageMsi` and `packageExe` must run on Windows. The Mac app is built on Apple Silicon with `./scripts/package-macos.sh`. That script builds an arm64 libmpv with MoltenVK, packages an arm64 jlink runtime, and ad-hoc signs the bundle with the hardened runtime off. Playback on the Mac uses VideoToolbox hardware decoding and mpv `gpu-next` on a Metal-backed `CAMetalLayer`. HDR/EDR is requested with `target-colorspace-hint` and appears on XDR-capable displays. The JVM is limited with `-Xmx512m` and ZGC. If macOS blocks the first launch, right-click JPlayer and choose Open.
+`packageMsi` and `packageExe` must run on Windows. The Mac app is built on Apple Silicon with `./scripts/package-macos.sh`. That script builds an arm64 libmpv with MoltenVK, packages an arm64 jlink runtime, and ad-hoc signs the bundle with the hardened runtime off. Playback on the Mac uses VideoToolbox hardware decoding and mpv `gpu-next` on a Metal-backed `CAMetalLayer`. HDR/EDR is requested with `target-colorspace-hint` and appears on XDR-capable displays. The JVM is limited with `-Xmx512m` and G1. If macOS blocks the first launch, right-click JPlayer and choose Open.
 
 A portable Windows zip is the unpacked application image plus the bundled runtime and `libmpv-2.dll`.
 

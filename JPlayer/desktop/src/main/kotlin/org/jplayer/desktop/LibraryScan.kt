@@ -41,9 +41,14 @@ fun scanLibrary(settings: AppSettings): List<DesktopVideo> {
 
 fun libraryRoots(): List<File> {
     val home = File(System.getProperty("user.home"))
-    val roots = mutableListOf(File(home, "Videos"), File(home, "Movies"), File(home, "Downloads"), home)
-    File.listRoots()?.forEach { roots += it }
-    return roots.distinctBy { it.absolutePath }
+    // Do not walk whole drive roots. On Windows that scan can run for many minutes
+    // and, if it starts before the window is shown, the app looks hung.
+    return listOf(
+        File(home, "Videos"),
+        File(home, "Movies"),
+        File(home, "Downloads"),
+        File(home, "Desktop"),
+    ).distinctBy { it.absolutePath }
 }
 
 fun siblingSubtitle(video: File): File? {

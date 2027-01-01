@@ -25,7 +25,7 @@ cp -R desktop/natives/macos/. "$resources/macos/"
 jars=()
 while IFS= read -r jar; do jars+=("$jar"); done < <(find "$app/Contents/app" -name '*.jar')
 modules="$(jdeps --multi-release 21 --ignore-missing-deps --print-module-deps "${jars[@]}" | tr -d '[:space:]')"
-modules="${modules},jdk.unsupported,java.desktop,java.logging,java.naming,java.xml,jdk.crypto.ec,java.prefs,jdk.zipfs"
+modules="${modules},jdk.unsupported,java.desktop,java.logging,java.naming,java.xml,jdk.crypto.ec,java.prefs,jdk.zipfs,java.management,java.instrument,java.datatransfer,jdk.accessibility"
 runtime="$app/Contents/runtime/Contents/Home"
 rm -rf "$app/Contents/runtime"
 jlink --add-modules "$modules" \
@@ -42,7 +42,11 @@ fi
 # and this block makes sure the packaged config still contains them after the runtime swap.
 cfg="$(find "$app/Contents" -name '*.cfg' | head -1)"
 if [[ -n "$cfg" ]]; then
-  grep -q 'Xmx512m' "$cfg" || printf '\njava-options=-Xms128m\njava-options=-Xmx512m\njava-options=-XX:+UseZGC\njava-options=-XX:+ZGenerational\n' >> "$cfg"
+  grep -q 'UseG1GC' "$cfg" || printf '\njava-options=-Xms64m\njava-options=-Xmx512m\njava-options=-XX:+UseG1GC\n' >> "$cfg"
+  # Drop ZGC if an older config still contains it.
+  if grep -q 'UseZGC' "$cfg"; then
+    grep -v 'UseZGC\|ZGenerational' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"
+  fi
 fi
 
 plist="$app/Contents/Info.plist"
@@ -67,7 +71,7 @@ mkdir -p dist
 stage="$(mktemp -d)"
 cp -R "$app" "$stage/JPlayer.app"
 ln -s /Applications "$stage/Applications"
-rm -f dist/JPlayer-1.1.0-macos-arm64.dmg
-hdiutil create -volname "JPlayer" -srcfolder "$stage" -ov -format UDZO dist/JPlayer-1.1.0-macos-arm64.dmg
+rm -f dist/JPlayer-1.1.1-macos-arm64.dmg
+hdiutil create -volname "JPlayer" -srcfolder "$stage" -ov -format UDZO dist/JPlayer-1.1.1-macos-arm64.dmg
 rm -rf "$stage"
-ls -lh dist/JPlayer-1.1.0-macos-arm64.dmg
+ls -lh dist/JPlayer-1.1.1-macos-arm64.dmg

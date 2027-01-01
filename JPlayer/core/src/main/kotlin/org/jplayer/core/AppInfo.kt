@@ -2,11 +2,11 @@ package org.jplayer.core
 
 object AppInfo {
     const val NAME = "JPlayer"
-    const val VERSION = "1.1.0"
+    const val VERSION = "1.1.1"
     const val DEVELOPER = "Jyotirmoy Mondal"
     const val CREDIT = "Developed by Jyotirmoy Mondal"
     const val COPYRIGHT = "© 2027 Jyotirmoy Mondal"
-    const val USER_AGENT = "JPlayer/1.1.0"
+    const val USER_AGENT = "JPlayer/1.1.1"
 
     val licenses = listOf(
         "JPlayer application code: Apache License 2.0. Copyright 2027 Jyotirmoy Mondal.",

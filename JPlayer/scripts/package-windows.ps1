@@ -11,6 +11,11 @@ $out = "desktop/build/compose/binaries/main"
 New-Item -ItemType Directory -Force -Path "dist" | Out-Null
 $app = Get-ChildItem -Path "$out/app" -Directory | Select-Object -First 1
 if (-not $app) { $app = Get-ChildItem -Path "$out" -Directory -Filter "JPlayer*" | Select-Object -First 1 }
-Compress-Archive -Force -Path "$($app.FullName)/*" -DestinationPath "dist/JPlayer-1.1.0-windows-x64-portable.zip"
-Get-ChildItem -Recurse "$out" -Include *.exe,*.msi | ForEach-Object { Copy-Item $_.FullName "dist/" }
+Compress-Archive -Force -Path "$($app.FullName)/*" -DestinationPath "dist/JPlayer-1.1.1-windows-x64-portable.zip"
+Get-ChildItem -Recurse "$out" -Include *.exe,*.msi | ForEach-Object {
+  $name = $_.Name
+  if ($name -like "*.msi") { Copy-Item $_.FullName "dist/JPlayer-1.1.1-windows-x64.msi" }
+  elseif ($name -like "*JPlayer*.exe" -and $_.DirectoryName -match "exe|msi") { Copy-Item $_.FullName "dist/JPlayer-1.1.1-windows-x64.exe" }
+  else { Copy-Item $_.FullName "dist/$name" }
+}
 Get-ChildItem dist
