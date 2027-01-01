@@ -22,7 +22,15 @@ while IFS= read -r -d '' file; do
       echo "UNEXPECTED ARCHS '$archs': $file" >&2
       fail=1
     fi
+    if ! codesign -v "$file"; then
+      echo "INVALID SIGNATURE: $file" >&2
+      fail=1
+    fi
   fi
 done < <(find "$app" -type f -print0)
 echo "checked $count Mach-O files"
+if ! codesign --verify --deep --strict "$app"; then
+  echo "INVALID BUNDLE SIGNATURE: $app" >&2
+  fail=1
+fi
 exit "$fail"

@@ -134,6 +134,10 @@ clang -arch arm64 -fobjc-arc -dynamiclib \
   "$root/desktop/src/macos/native/jplayer_mac.m"
 install_name_tool -id "@loader_path/libjplayer_mac.dylib" "$out/libjplayer_mac.dylib"
 
+# install_name_tool rewrites load commands and invalidates any existing signature.
+# Re-sign every dylib after those fixups, and fail if a signature is still invalid.
+"$root/scripts/sign-macos-macho.sh" "$out"
+
 echo "arm64 playback libraries:"
 file "$out"/*.dylib
 lipo -info "$out/libmpv.2.dylib" "$out/libjplayer_mac.dylib"

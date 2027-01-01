@@ -56,8 +56,13 @@ plist="$app/Contents/Info.plist"
   || /usr/libexec/PlistBuddy -c 'Add :LSMinimumSystemVersion string 12.0' "$plist"
 /usr/libexec/PlistBuddy -c 'Add :NSHighResolutionCapable bool true' "$plist" 2>/dev/null || true
 
-# Ad-hoc sign the whole bundle. Do not enable the hardened runtime, so the bundled dylibs can load.
-codesign --force --deep --sign - --timestamp=none "$app"
+# Sign nested Mach-O files after every rewrite, including install_name_tool fixups and the
+# jlink runtime swap. codesign --deep does not reliably refresh dylibs stored as app resources,
+# and dyld kills the process if a loaded dylib still has a signature from before the rewrite.
+./scripts/sign-macos-macho.sh "$app/Contents"
+
+# Ad-hoc sign the bundle after the nested files. Do not enable the hardened runtime.
+codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict "$app"
 codesign -dv --verbose=2 "$app" 2>&1 | sed -n '1,20p'
 if codesign -dv --verbose=2 "$app" 2>&1 | grep -q 'runtime'; then
@@ -65,6 +70,8 @@ if codesign -dv --verbose=2 "$app" 2>&1 | grep -q 'runtime'; then
   exit 1
 fi
 
+# Bundle signing must not leave a nested Mach-O with an invalid signature.
+./scripts/sign-macos-macho.sh --verify-only "$app/Contents"
 ./scripts/verify-macos-arm64.sh "$app"
 
 mkdir -p dist
