@@ -13,7 +13,7 @@ class MpvPlayer(
     decoderMode: String = "AUTO",
 ) {
     private val lib = MpvLib.load()
-    private val handle: Pointer = lib.mpv_create() ?: error("mpv_create failed")
+    private val handle: Pointer = lib.mpv_create() ?: error("mpv_create failed; LC_NUMERIC must be C")
     private var render: Pointer? = null
     private val renderLib: MpvRenderLib? = runCatching { MpvRenderLib.load() }.getOrNull()
     val metalOutput: Boolean = macView != null && Pointer.nativeValue(macView) != 0L

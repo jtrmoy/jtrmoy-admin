@@ -25,7 +25,23 @@ interface MpvLib : Library {
         const val FORMAT_INT64 = 4
         const val FORMAT_DOUBLE = 5
 
+        fun ensureNumericLocale() {
+            val os = System.getProperty("os.name").lowercase()
+            // mpv_create() returns null unless LC_NUMERIC is "C". The JVM sets the user locale.
+            val category = if (os.contains("linux")) 1 else 4
+            val libcName = if (os.contains("win")) "msvcrt" else "c"
+            try {
+                val libc = Native.load(libcName, CLocaleLib::class.java)
+                val before = libc.setlocale(category, null)
+                val after = libc.setlocale(category, "C")
+                org.jplayer.desktop.StartupLog.write("LC_NUMERIC before=$before after=$after")
+            } catch (error: Throwable) {
+                org.jplayer.desktop.StartupLog.write("LC_NUMERIC setup failed", error)
+            }
+        }
+
         fun load(): MpvLib {
+            ensureNumericLocale()
             val dir = nativeDir()
             org.jplayer.desktop.StartupLog.write(
                 "libmpv search resources=${System.getProperty("compose.application.resources.dir")} dir=${dir?.absolutePath}",
@@ -91,6 +107,10 @@ interface MpvLib : Library {
             return candidates.firstOrNull { dir -> dir.isDirectory && bundledLibrary(dir) != null }
         }
     }
+}
+
+private interface CLocaleLib : Library {
+    fun setlocale(category: Int, locale: String?): String?
 }
 
 @Structure.FieldOrder("type", "data")

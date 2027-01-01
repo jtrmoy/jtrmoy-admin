@@ -86,6 +86,7 @@ import javax.swing.SwingUtilities
 fun main(args: Array<String>) {
     StartupLog.install()
     StartupLog.write("args ${args.joinToString(" | ")}")
+    org.jplayer.desktop.mpv.MpvLib.ensureNumericLocale()
     val launchFile = args.firstOrNull { it.isNotBlank() && !it.startsWith("-") }
     if (!SingleInstance.acquire()) {
         OpenRequest.offer(launchFile)
