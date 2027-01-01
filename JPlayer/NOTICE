@@ -1,0 +1,29 @@
+JPlayer
+Copyright 2027 Jyotirmoy Mondal
+Developed by Jyotirmoy Mondal
+
+This product includes software developed for JPlayer and is licensed under the
+Apache License, Version 2.0.
+
+Third-party components
+----------------------
+
+AndroidX Media3
+  License: Apache License 2.0
+  https://github.com/androidx/media
+
+Media3 FFmpeg decoder (io.put:media3-ffmpeg-decoder)
+  Module license: Apache License 2.0
+  Bundled FFmpeg: LGPL-2.1-or-later, built without GPL or nonfree components.
+  Corresponding source for the exact FFmpeg build shipped in the APK:
+  https://repo1.maven.org/maven2/io/put/media3-ffmpeg-decoder/1.11.2+1/media3-ffmpeg-decoder-1.11.2+1-ffmpeg-source.tar.xz
+  Notices from the AAR are preserved under META-INF/media3-ffmpeg-decoder/.
+
+The JPlayer application code is Apache-2.0 because the FFmpeg build used here is
+LGPL, not GPL. If a future build enabled GPL FFmpeg components, the combined
+application would need to be distributed under GPL-3.0 instead.
+
+Desktop builds bundle libmpv (GPL-2.0-or-later) and load it through JNA.
+Those desktop packages are distributed under GPL-3.0.
+Windows libmpv: https://github.com/URUWorks/UW_libmpv/releases/tag/v20261111
+macOS libmpv: https://github.com/URUWorks/UW_libmpv/releases/tag/v20261111

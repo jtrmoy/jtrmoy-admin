@@ -1,0 +1,32 @@
+# Gradle
+.gradle/
+build/
+**/build/
+local.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+*.ipr
+*.iws
+.cxx/
+captures/
+.externalNativeBuild/
+
+# Signing material — never commit the release keystore or its passwords
+keystore/
+keystore.properties
+*.jks
+*.keystore
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Kotlin
+.kotlin/
+
+# Downloaded desktop native libraries
+desktop/natives/windows/
+desktop/natives/macos/
+desktop/natives/linux/

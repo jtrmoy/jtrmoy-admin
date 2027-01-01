@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="jp_black">#FF000000</color>
+    <color name="jp_surface">#FF121212</color>
+    <color name="ic_launcher_background">#FF0D0D0D</color>
+    <color name="ic_launcher_foreground">#FF3DDC97</color>
+</resources>
