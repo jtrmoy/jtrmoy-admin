@@ -1,0 +1,16 @@
+# Build outputs
+.build/
+dist/
+*.app
+*.dmg
+*.o
+*.dSYM/
+
+# Swift / Xcode
+.swiftpm/
+xcuserdata/
+DerivedData/
+Resources/AppIcon.iconset/
+
+# macOS
+.DS_Store

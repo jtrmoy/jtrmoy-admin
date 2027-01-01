@@ -1,0 +1,40 @@
+Third-party notices
+
+JShare's own source code is licensed under the MIT License. See LICENSE.
+
+The JShare application statically links the libraries listed below. Those
+libraries are not covered by the MIT License. Their license texts and complete
+corresponding source are included in this repository.
+
+libmtp 1.1.23
+-------------
+License: GNU Lesser General Public License, version 2.1
+License text: Vendor/COPYING.libmtp
+Source: Vendor/libmtp-1.1.23.tar.gz
+Upstream: https://github.com/libmtp/libmtp
+
+libusb 1.0.30
+-------------
+License: GNU Lesser General Public License, version 2.1
+License text: Vendor/COPYING.libusb
+Source: Vendor/libusb-1.0.30.tar.bz2
+Upstream: https://github.com/libusb/libusb
+
+Static linking and relinking
+----------------------------
+JShare links libmtp and libusb statically into JShare.app. LGPL-2.1 requires
+that a recipient of the binary can replace those libraries and relink the
+application.
+
+The complete corresponding source for both libraries is in Vendor/. To rebuild
+JShare against a modified libmtp or libusb:
+
+1. Replace the matching source tarball in Vendor/.
+2. Remove .build/vendor so the libraries are compiled again.
+3. Run ./build.sh
+
+The script writes a new dist/JShare.app linked against the rebuilt static
+libraries. The intermediate object files are produced under .build/.
+
+When distributing JShare.dmg, include this notice, LICENSE, and the LGPL texts,
+and make the corresponding source for JShare, libmtp, and libusb available.
