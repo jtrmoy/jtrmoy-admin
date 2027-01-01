@@ -30,3 +30,5 @@ Thumbs.db
 desktop/natives/windows/
 desktop/natives/macos/
 desktop/natives/linux/
+desktop/natives/macos-build/
+desktop/natives/macos-src/

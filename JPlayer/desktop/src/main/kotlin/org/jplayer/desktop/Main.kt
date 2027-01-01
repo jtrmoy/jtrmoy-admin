@@ -30,11 +30,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,13 +56,17 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.jplayer.core.AppInfo
 import org.jplayer.core.AppSettings
 import org.jplayer.core.SettingsDefaults
@@ -72,6 +78,7 @@ import java.awt.datatransfer.DataFlavor
 import java.awt.dnd.DnDConstants
 import java.awt.dnd.DropTarget
 import java.awt.dnd.DropTargetDropEvent
+import com.sun.jna.Pointer
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.swing.SwingUtilities
@@ -239,12 +246,31 @@ private fun LibraryPane(
             LazyColumn {
                 items(shown) { video ->
                     val saved = resume.position(video.file.absolutePath)
-                    Column(Modifier.fillMaxWidth().clickable { onOpen(video) }.padding(12.dp)) {
-                        Text(video.file.name, color = Color.White)
-                        Text(
-                            "${video.folder}  ${video.sizeBytes / 1024} KB" + if (saved > 0) "  resume" else "",
-                            color = Color(0xFFB0B0B0),
-                        )
+                    // LazyColumn composes visible rows only, so thumbnails load on demand.
+                    val thumb by produceState<BufferedImage?>(null, video.file, settings.thumbnails) {
+                        value = if (settings.thumbnails) withContext(Dispatchers.IO) { Thumbnails.load(video.file) } else null
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onOpen(video) }.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val image = thumb
+                        if (image != null) {
+                            Image(
+                                bitmap = image.toComposeImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier.width(72.dp).height(42.dp),
+                                contentScale = ContentScale.Crop,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Column {
+                            Text(video.file.name, color = Color.White)
+                            Text(
+                                "${video.folder}  ${video.sizeBytes / 1024} KB" + if (saved > 0) "  resume" else "",
+                                color = Color(0xFFB0B0B0),
+                            )
+                        }
                     }
                 }
             }
@@ -261,9 +287,13 @@ private fun PlayerPane(
     onToggleFullscreen: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val player = remember { runCatching { MpvPlayer() }.getOrNull() }
-    var error by remember { mutableStateOf(if (player == null) "Could not load the bundled playback engine." else null) }
+    var macView by remember { mutableStateOf<Pointer?>(null) }
+    var player by remember { mutableStateOf<MpvPlayer?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
     var frame by remember { mutableStateOf<BufferedImage?>(null) }
+    var previewImage by remember { mutableStateOf<BufferedImage?>(null) }
+    var videoOriginX by remember { mutableStateOf(0.0) }
+    var videoOriginY by remember { mutableStateOf(0.0) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var paused by remember { mutableStateOf(false) }
@@ -278,16 +308,39 @@ private fun PlayerPane(
     var viewHeight by remember { mutableStateOf(540) }
     val focus = remember { FocusRequester() }
 
+    DisposableEffect(Unit) {
+        MacNative.prepareVulkan()
+        val view = if (MacNative.isMac()) MacNative.attachVideoView() else null
+        macView = view
+        // Create mpv off the AppKit main thread. Embedded macvk can deadlock if the main thread waits.
+        Thread {
+            val created = runCatching { MpvPlayer(view, settings.decoderMode) }.getOrElse {
+                if (view != null) runCatching { MpvPlayer(null, settings.decoderMode) }.getOrNull() else null
+            }
+            player = created
+            if (created == null) error = "Could not load the bundled playback engine."
+        }.start()
+        onDispose {
+            val created = player
+            Thread {
+                created?.close()
+                if (view != null) MacNative.detachVideoView(view)
+            }.start()
+        }
+    }
+
     LaunchedEffect(player, target.uri) {
         val mpv = player ?: return@LaunchedEffect
-        mpv.open(target.uri, settings.userAgent)
-        mpv.setSpeed(settings.defaultSpeed)
-        mpv.setSubtitleStyle(settings.subtitleSize, settings.subtitleEncoding)
-        if (settings.audioBoost > 1f) mpv.setVolume((settings.audioBoost * 100).toDouble())
-        val saved = if (settings.resumePlayback) resume.position(target.uri) else 0L
-        if (saved > 0) mpv.seek(saved / 1000.0)
-        if (settings.autoLoadSubtitles && !StreamLinks.looksLikeUrl(target.uri)) {
-            siblingSubtitle(File(target.uri))?.let { mpv.addSubtitle(it.absolutePath) }
+        withContext(Dispatchers.Default) {
+            mpv.open(target.uri, settings.userAgent)
+            mpv.setSpeed(settings.defaultSpeed)
+            mpv.setSubtitleStyle(settings.subtitleSize, settings.subtitleEncoding)
+            if (settings.audioBoost > 1f) mpv.setVolume((settings.audioBoost * 100).toDouble())
+            val saved = if (settings.resumePlayback) resume.position(target.uri) else 0L
+            if (saved > 0) mpv.seek(saved / 1000.0)
+            if (settings.autoLoadSubtitles && !StreamLinks.looksLikeUrl(target.uri)) {
+                siblingSubtitle(File(target.uri))?.let { mpv.addSubtitle(it.absolutePath) }
+            }
         }
         focus.requestFocus()
     }
@@ -295,19 +348,24 @@ private fun PlayerPane(
     LaunchedEffect(player) {
         val mpv = player ?: return@LaunchedEffect
         while (true) {
-            position = mpv.positionMs()
-            duration = mpv.durationMs()
-            paused = mpv.paused()
-            frame = mpv.renderFrame(viewWidth.coerceAtMost(1280), viewHeight.coerceAtMost(720))
-            val end = abEnd
-            val start = abStart
-            if (start != null && end != null && position >= end) mpv.seek(start / 1000.0)
-            if (sleepUntil > 0 && System.currentTimeMillis() >= sleepUntil) {
-                mpv.setPaused(true)
-                sleepUntil = 0
+            withContext(Dispatchers.Default) {
+                position = mpv.positionMs()
+                duration = mpv.durationMs()
+                paused = mpv.paused()
+                if (!mpv.metalOutput) {
+                    frame = mpv.renderFrame(viewWidth, viewHeight)
+                }
+                val end = abEnd
+                val start = abStart
+                if (start != null && end != null && position >= end) mpv.seek(start / 1000.0)
+                if (sleepUntil > 0 && System.currentTimeMillis() >= sleepUntil) {
+                    mpv.setPaused(true)
+                    sleepUntil = 0
+                }
+                if (settings.resumePlayback) resume.save(target.uri, position, duration)
             }
-            if (settings.resumePlayback) resume.save(target.uri, position, duration)
-            delay(33)
+            // Poll near the display refresh. mpv paces presented frames to the display link.
+            delay(8)
         }
     }
 
@@ -318,19 +376,20 @@ private fun PlayerPane(
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown || player == null) return@onPreviewKeyEvent false
+                val mpv = player
+                if (event.type != KeyEventType.KeyDown || mpv == null) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.Spacebar -> {
-                        player.setPaused(!player.paused()); true
+                        Thread { mpv.setPaused(!mpv.paused()) }.start(); true
                     }
                     Key.F -> {
                         onToggleFullscreen(); true
                     }
                     Key.DirectionLeft -> {
-                        player.seek(((position - settings.seekStepMs).coerceAtLeast(0)) / 1000.0); true
+                        Thread { mpv.seek(((position - settings.seekStepMs).coerceAtLeast(0)) / 1000.0) }.start(); true
                     }
                     Key.DirectionRight -> {
-                        player.seek((position + settings.seekStepMs) / 1000.0); true
+                        Thread { mpv.seek((position + settings.seekStepMs) / 1000.0) }.start(); true
                     }
                     Key.Escape -> {
                         onClose(); true
@@ -347,10 +406,13 @@ private fun PlayerPane(
                             val left = event.changes.first().position.x < size.width / 2f
                             if (left && settings.gestureBrightness) {
                                 brightness = (brightness - delta * 0.05f * settings.swipeSensitivity).coerceIn(0.2f, 1f)
+                                val level = brightness
+                                Thread { player?.setBrightness(level) }.start()
                             } else if (!left && settings.gestureVolume) {
                                 volume = (volume - delta * 4f * settings.swipeSensitivity)
                                     .coerceIn(0f, settings.volumeBoostLimit * 100f)
-                                player?.setVolume(volume.toDouble())
+                                val level = volume.toDouble()
+                                Thread { player?.setVolume(level) }.start()
                             }
                         }
                     }
@@ -369,6 +431,24 @@ private fun PlayerPane(
                 .onSizeChanged {
                     viewWidth = it.width
                     viewHeight = it.height
+                }
+                .onGloballyPositioned { coordinates ->
+                    val origin = coordinates.positionInWindow()
+                    videoOriginX = origin.x.toDouble()
+                    videoOriginY = origin.y.toDouble()
+                    val view = macView
+                    if (view != null) {
+                        val scale = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+                            .defaultScreenDevice.defaultConfiguration.defaultTransform.scaleX
+                            .coerceAtLeast(1.0)
+                        MacNative.layoutVideoView(
+                            view,
+                            videoOriginX / scale,
+                            videoOriginY / scale,
+                            viewWidth / scale,
+                            viewHeight / scale,
+                        )
+                    }
                 }
                 .clickable(
                     onClick = {},
@@ -394,9 +474,22 @@ private fun PlayerPane(
             } else if (error != null) {
                 Text(error ?: "", color = Color.White)
             }
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (1f - brightness).coerceIn(0f, 0.8f))))
+            if (player?.metalOutput != true) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (1f - brightness).coerceIn(0f, 0.8f))))
+            }
             if (preview != null) {
-                Text(preview ?: "", color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp))
+                Column(Modifier.align(Alignment.BottomCenter).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val shot = previewImage
+                    if (shot != null) {
+                        Image(
+                            bitmap = shot.toComposeImageBitmap(),
+                            contentDescription = "Seek preview",
+                            modifier = Modifier.width(160.dp).height(90.dp),
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                    Text(preview ?: "", color = Color.White)
+                }
             }
         }
         Column(Modifier.fillMaxWidth().background(Color(0xFF161616)).padding(8.dp)) {
@@ -405,32 +498,49 @@ private fun PlayerPane(
                 onValueChange = { fraction ->
                     val targetMs = (fraction * duration).toLong()
                     preview = formatTime(targetMs)
-                    player?.seek(targetMs / 1000.0)
+                    Thread { player?.seek(targetMs / 1000.0) }.start()
+                    val local = File(target.uri)
+                    if (local.isFile) {
+                        Thread { previewImage = Thumbnails.preview(local, 240) }.start()
+                    }
                 },
-                onValueChangeFinished = { preview = null },
+                onValueChangeFinished = {
+                    preview = null
+                    previewImage = null
+                },
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { player?.setPaused(!(player.paused())) }) { Text(if (paused) "Play" else "Pause") }
+                Button(onClick = {
+                    val mpv = player
+                    if (mpv != null) Thread { mpv.setPaused(!mpv.paused()) }.start()
+                }) { Text(if (paused) "Play" else "Pause") }
                 Text("${formatTime(position)} / ${formatTime(duration)}", color = Color.White)
                 Text("Vol ${volume.toInt()}%", color = Color.White)
                 listOf(0.5f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
                     TextButton(onClick = {
                         speed = value
-                        player?.setSpeed(value)
+                        Thread { player?.setSpeed(value) }.start()
                     }) { Text("${value}x") }
                 }
                 TextButton(onClick = {
-                    val tracks = player?.tracks("audio").orEmpty()
-                    tracks.firstOrNull()?.let { player?.setAudioTrack(it.first) }
+                    Thread {
+                        val tracks = player?.tracks("audio").orEmpty()
+                        tracks.firstOrNull()?.let { player?.setAudioTrack(it.first) }
+                    }.start()
                 }) { Text("Audio") }
                 TextButton(onClick = {
-                    val tracks = player?.tracks("sub").orEmpty()
-                    if (tracks.isEmpty()) player?.setSubtitleTrack(-1) else player?.setSubtitleTrack(tracks.first().first)
+                    Thread {
+                        val tracks = player?.tracks("sub").orEmpty()
+                        if (tracks.isEmpty()) player?.setSubtitleTrack(-1) else player?.setSubtitleTrack(tracks.first().first)
+                    }.start()
                 }) { Text("Subs") }
                 TextButton(onClick = {
                     val dialog = FileDialog(null as Frame?, "Open subtitle", FileDialog.LOAD)
                     dialog.isVisible = true
-                    if (dialog.file != null) player?.addSubtitle(File(dialog.directory, dialog.file).absolutePath)
+                    if (dialog.file != null) {
+                        val sub = File(dialog.directory, dialog.file).absolutePath
+                        Thread { player?.addSubtitle(sub) }.start()
+                    }
                 }) { Text("Load sub") }
                 TextButton(onClick = {
                     when {

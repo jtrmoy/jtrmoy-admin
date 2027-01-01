@@ -18,6 +18,12 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "org.jplayer.desktop.MainKt"
+        jvmArgs += listOf(
+            "-Xms128m",
+            "-Xmx512m",
+            "-XX:+UseZGC",
+            "-XX:+ZGenerational",
+        )
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe)
             packageName = "JPlayer"

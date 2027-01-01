@@ -1,0 +1,413 @@
+diff --git a/DOCS/interface-changes/mac-wid.txt b/DOCS/interface-changes/mac-wid.txt
+new file mode 100644
+index 0000000000000..cb8923612c9c3
+--- /dev/null
++++ b/DOCS/interface-changes/mac-wid.txt
+@@ -0,0 +1 @@
++add support for `--wid` on macOS with `--gpu-context=macvk`
+diff --git a/DOCS/man/options.rst b/DOCS/man/options.rst
+index d63f02c7b935f..1f5de1f8c761b 100644
+--- a/DOCS/man/options.rst
++++ b/DOCS/man/options.rst
+@@ -3863,6 +3863,13 @@ Window
+     specially, and mpv will draw on top of the desktop wallpaper and below
+     desktop icons.
+ 
++    On macOS, the ID is interpreted as ``NSView *``. Pass it as a value cast to
++    ``intptr_t``. This works only with libmpv and ``--gpu-context=macvk``. mpv
++    adds a subview that covers the given view, and leaves the window and the
++    application to the host. The view must stay alive until mpv is destroyed.
++    The main thread must not wait for mpv: synchronous calls such as
++    ``mpv_get_property()`` or ``mpv_terminate_destroy()`` can deadlock there.
++
+     On Android, the ID is interpreted as ``android.view.Surface``. Pass it as a
+     value cast to ``intptr_t``. Use with ``--vo=mediacodec_embed`` and
+     ``--hwdec=mediacodec`` for direct rendering using MediaCodec, or with
+diff --git a/meson.build b/meson.build
+index 656d156d0aeb5..f37a02b481105 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1695,6 +1695,8 @@ if features['macos-cocoa-cb']
+ endif
+ if features['cocoa'] and features['vulkan'] and features['swift']
+     swift_sources += files('video/out/mac_common.swift',
++                           'video/out/mac_embedded_common.swift',
++                           'video/out/mac/embedded_view.swift',
+                            'video/out/mac/metal_layer.swift')
+     sources += files('video/out/vulkan/context_mac.m')
+ endif
+diff --git a/osdep/mac/app_hub.swift b/osdep/mac/app_hub.swift
+index c373dd8394c32..7bf7435d33e78 100644
+--- a/osdep/mac/app_hub.swift
++++ b/osdep/mac/app_hub.swift
+@@ -36,7 +36,7 @@ class AppHub: NSObject {
+     var cocoaCb: CocoaCB?
+ #endif
+ 
+-    var isApplication: Bool { return NSApp is Application }
++    @objc var isApplication: Bool { return NSApp is Application }
+     var isBundle: Bool { return ProcessInfo.processInfo.environment["MPVBUNDLE"] == "true" }
+     var openEvents: Int = 0
+ 
+diff --git a/osdep/mac/input_helper.swift b/osdep/mac/input_helper.swift
+index 709068db72b0a..fab325d60794d 100644
+--- a/osdep/mac/input_helper.swift
++++ b/osdep/mac/input_helper.swift
+@@ -178,6 +178,13 @@ class InputHelper: NSObject {
+         }
+     }
+ 
++    func keyboardEnabled() -> Bool {
++        lock.withLock {
++            guard let input = input else { return true }
++            return mp_input_vo_keyboard_enabled(input)
++        }
++    }
++
+     func setMouse(position: NSPoint) {
+         if !mouseEnabled() { return }
+         lock.withLock {
+diff --git a/video/out/mac/common.swift b/video/out/mac/common.swift
+index a6cd014b67e9f..1da71832c786f 100644
+--- a/video/out/mac/common.swift
++++ b/video/out/mac/common.swift
+@@ -123,13 +123,11 @@ class Common: NSObject {
+ 
+     func initView(_ vo: UnsafeMutablePointer<vo>, _ layer: CALayer) {
+         let (_, wr, _) = getInitProperties(vo)
++        initView(View(frame: wr, common: self), layer)
++    }
+ 
+-        view = View(frame: wr, common: self)
+-        guard let view = self.view else {
+-            log.error("Something went wrong, no View was initialized")
+-            exit(1)
+-        }
+-
++    func initView(_ view: View, _ layer: CALayer) {
++        self.view = view
+         view.layer = layer
+         view.wantsLayer = true
+         view.layerContentsPlacement = .scaleProportionallyToFit
+@@ -189,7 +187,7 @@ class Common: NSObject {
+     }
+ 
+     func updateDisplaylink() {
+-        guard let screen = window?.screen, let link = self.link else {
++        guard let screen = getCurrentScreen(), let link = self.link else {
+             log.warning("Couldn't update DisplayLink, no Screen or DisplayLink available")
+             return
+         }
+@@ -543,6 +541,7 @@ class Common: NSObject {
+                      TypeHelper.toPointer(&option.voPtr.pointee.autofit_smaller),
+                      TypeHelper.toPointer(&option.voPtr.pointee.autofit_larger):
+                     DispatchQueue.main.async {
++                        if self.window == nil { return }
+                         let (_, wr, forcePosition) = self.getInitProperties(vo)
+                         forcePosition ? self.window?.updateFrame(wr) : self.window?.updateSize(wr.size)
+                     }
+@@ -604,6 +603,7 @@ class Common: NSObject {
+             }
+             return VO_NOTIMPL
+         case VOCTRL_GET_UNFS_WINDOW_SIZE:
++            if window == nil { return VO_FALSE }
+             let sizeData = data!.assumingMemoryBound(to: Int32.self)
+             let size = UnsafeMutableBufferPointer(start: sizeData, count: 2)
+             let rect = (Bool(option.vo.hidpi_window_scale) ? window?.unfsContentFrame
+diff --git a/video/out/mac/embedded_view.swift b/video/out/mac/embedded_view.swift
+new file mode 100644
+index 0000000000000..e8ed24aa85ab7
+--- /dev/null
++++ b/video/out/mac/embedded_view.swift
+@@ -0,0 +1,107 @@
++/*
++ * This file is part of mpv.
++ *
++ * mpv is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * mpv is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++import Cocoa
++
++class EmbeddedView: View {
++    var windowObservers: [NSObjectProtocol] = []
++
++    override var acceptsFirstResponder: Bool { return input?.keyboardEnabled() ?? true }
++
++    override func resignFirstResponder() -> Bool {
++        input?.put(key: MP_INPUT_RELEASE_ALL)
++        return true
++    }
++
++    override func keyDown(with event: NSEvent) {
++        if !processKey(event) { super.keyDown(with: event) }
++    }
++
++    override func keyUp(with event: NSEvent) {
++        if !processKey(event) { super.keyUp(with: event) }
++    }
++
++    func processKey(_ event: NSEvent) -> Bool {
++        if acceptsFirstResponder { return input?.processKey(event: event) ?? false }
++        input?.put(key: MP_INPUT_RELEASE_ALL)
++        return false
++    }
++
++    override func hitTest(_ point: NSPoint) -> NSView? {
++        return input?.mouseEnabled() ?? true ? super.hitTest(point) : nil
++    }
++
++    override func containsMouseLocation() -> Bool {
++        guard let window = window else { return false }
++        return window.contentView?.hitTest(window.mouseLocationOutsideOfEventStream) === self
++    }
++
++    override func magnify(with event: NSEvent) {
++        nextResponder?.magnify(with: event)
++    }
++
++    override func setFrameSize(_ newSize: NSSize) {
++        super.setFrameSize(newSize)
++        common.windowDidResize()
++    }
++
++    override func viewDidChangeBackingProperties() {
++        super.viewDidChangeBackingProperties()
++        common.windowDidChangeBackingProperties()
++        common.flagEvents(VO_EVENT_DPI)
++    }
++
++    override func viewDidHide() {
++        super.viewDidHide()
++        common.windowDidChangeOcclusionState()
++    }
++
++    override func viewDidUnhide() {
++        super.viewDidUnhide()
++        common.windowDidChangeOcclusionState()
++    }
++
++    override func viewDidMoveToWindow() {
++        super.viewDidMoveToWindow()
++        input?.put(key: MP_INPUT_RELEASE_ALL)
++        windowObservers.forEach { NotificationCenter.default.removeObserver($0) }
++        windowObservers.removeAll()
++
++        if window != nil {
++            observe(NSWindow.didChangeScreenNotification) { $0.windowDidChangeScreen() }
++            observe(NSWindow.didChangeScreenProfileNotification) { $0.windowDidChangeScreen() }
++            observe(NSWindow.didChangeOcclusionStateNotification) { $0.windowDidChangeOcclusionState() }
++            observe(NSWindow.didBecomeKeyNotification) { $0.updateCursorVisibility() }
++            observe(NSWindow.didResignKeyNotification) {
++                $0.input?.put(key: MP_INPUT_RELEASE_ALL)
++                $0.setCursorVisibility(true)
++            }
++            common.windowDidChangeScreen()
++        }
++
++        common.windowDidChangeOcclusionState()
++    }
++
++    func observe(_ name: Notification.Name, _ action: @escaping (Common) -> Void) {
++        windowObservers.append(NotificationCenter.default.addObserver(
++            forName: name,
++            object: window,
++            queue: .main,
++            using: { [weak self] (_) in if let common = self?.common { action(common) } }
++        ))
++    }
++}
+diff --git a/video/out/mac/menu_context.swift b/video/out/mac/menu_context.swift
+index 4fc337cd2acbf..af5337b938d63 100644
+--- a/video/out/mac/menu_context.swift
++++ b/video/out/mac/menu_context.swift
+@@ -39,7 +39,7 @@ class MenuContext: Menu {
+ 
+     func show() {
+         DispatchQueue.main.async {
+-            guard let view = self.common.view, let window = self.common.window else { return }
++            guard let view = self.common.view, let window = view.window else { return }
+ 
+             let pt = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+             self.input.put(key: MP_INPUT_RELEASE_ALL)
+diff --git a/video/out/mac/view.swift b/video/out/mac/view.swift
+index c2bfa57312edf..a49aa79457c5d 100644
+--- a/video/out/mac/view.swift
++++ b/video/out/mac/view.swift
+@@ -209,7 +209,7 @@ class View: NSView, CALayerDelegate {
+     }
+ 
+     func canHideCursor() -> Bool {
+-        guard let window = common.window else { return false }
++        guard let window = window else { return false }
+         return !hasMouseDown && containsMouseLocation() && window.isKeyWindow
+     }
+ }
+diff --git a/video/out/mac_common.swift b/video/out/mac_common.swift
+index eb2ebd6da462a..ff9efc992cf75 100644
+--- a/video/out/mac_common.swift
++++ b/video/out/mac_common.swift
+@@ -25,6 +25,8 @@ class MacCommon: Common {
+     var swapTime: UInt64 = 0
+     let swapLock: NSCondition = NSCondition()
+ 
++    @objc var framePixelSize: CGSize { return window?.framePixel.size ?? .zero }
++
+     @objc init(_ vo: UnsafeMutablePointer<vo>) {
+         let log = LogHelper(mp_log_new(vo, vo.pointee.log, "mac"))
+         let option = OptionHelper(vo, vo.pointee.global)
+@@ -118,6 +120,7 @@ class MacCommon: Common {
+ 
+     @objc func update(alpha: Bool) {
+         layer?.wantsAlpha = alpha
++        if window == nil { return }
+         DispatchQueue.main.sync {
+             window?.isOpaque = !alpha
+             window?.backgroundColor = alpha ? NSColor.clear : nil
+@@ -176,7 +179,7 @@ class MacCommon: Common {
+     }
+ 
+     override func windowDidChangeBackingProperties() {
+-        layer?.contentsScale = window?.backingScaleFactor ?? 1
++        layer?.contentsScale = view?.window?.backingScaleFactor ?? 1
+         windowDidResize()
+     }
+ 
+diff --git a/video/out/mac_embedded_common.swift b/video/out/mac_embedded_common.swift
+new file mode 100644
+index 0000000000000..51889144ab80e
+--- /dev/null
++++ b/video/out/mac_embedded_common.swift
+@@ -0,0 +1,89 @@
++/*
++ * This file is part of mpv.
++ *
++ * mpv is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * mpv is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++import Cocoa
++
++class EmbeddedCommon: MacCommon {
++    struct HostState {
++        var size: CGSize = .zero
++        var screen: NSScreen?
++        var isVisible: Bool = false
++        var hasSize: Bool { return size.width >= 1 && size.height >= 1 }
++    }
++
++    let hostLock = NSLock()
++    var hostState = HostState()
++
++    override var framePixelSize: CGSize { return hostLock.withLock { hostState.size } }
++
++    override func config(_ vo: UnsafeMutablePointer<vo>) -> Bool {
++        DispatchQueue.main.sync {
++            if view == nil, let layer = self.layer, let pointer = UnsafeRawPointer(bitPattern: Int(option.vo.WinID)) {
++                let host: NSView = TypeHelper.bridge(ptr: pointer)
++                let view = EmbeddedView(frame: host.bounds, common: self)
++                view.unregisterDraggedTypes()
++                initView(view, layer)
++                host.addSubview(view)
++            }
++
++            windowDidResize()
++            updateICCProfile()
++        }
++
++        return true
++    }
++
++    override func isVisible() -> Bool {
++        let state = hostLock.withLock { hostState }
++        return state.hasSize && (state.isVisible || option.vo.force_render)
++    }
++
++    override func getCurrentScreen() -> NSScreen? {
++        return hostLock.withLock { hostState.screen } ?? NSScreen.main
++    }
++
++    override func setCursorVisibility(_ visible: Bool) {
++        if input?.mouseEnabled() ?? true { super.setCursorVisibility(visible) }
++    }
++
++    func updateHostState() {
++        guard let view = self.view else { return }
++        let state = HostState(
++            size: view.convertToBacking(view.bounds).size,
++            screen: view.window?.screen,
++            isVisible: view.window?.occlusionState.contains(.visible) ?? false && !view.isHiddenOrHasHiddenAncestor
++        )
++        hostLock.withLock { hostState = state }
++    }
++
++    override func windowDidResize() {
++        updateHostState()
++        if hostLock.withLock({ hostState.hasSize }) { super.windowDidResize() }
++    }
++
++    override func windowDidChangeScreen() {
++        updateHostState()
++        updateDisplaylink()
++        updateICCProfile()
++    }
++
++    override func windowDidChangeOcclusionState() {
++        updateHostState()
++        updateCursorVisibility()
++        super.windowDidChangeOcclusionState()
++    }
++}
+diff --git a/video/out/vulkan/context_mac.m b/video/out/vulkan/context_mac.m
+index 57e9e07bac8b2..a924d9502853a 100644
+--- a/video/out/vulkan/context_mac.m
++++ b/video/out/vulkan/context_mac.m
+@@ -77,7 +77,13 @@ static bool mac_vk_init(struct ra_ctx *ctx)
+     if (!mpvk_init(vk, ctx, VK_EXT_METAL_SURFACE_EXTENSION_NAME))
+         goto error;
+ 
+-    p->vo_mac = [[MacCommon alloc] init:ctx->vo];
++    bool embed = ctx->vo->opts->WinID > 0;
++    if (embed && [AppHub shared].isApplication) {
++        MP_WARN(ctx, "--wid is only supported through libmpv\n");
++        embed = false;
++    }
++
++    p->vo_mac = embed ? [[EmbeddedCommon alloc] init:ctx->vo] : [[MacCommon alloc] init:ctx->vo];
+     if (!p->vo_mac)
+         goto error;
+ 
+@@ -116,10 +122,11 @@ static bool resize(struct ra_ctx *ctx)
+ {
+     struct priv *p = ctx->priv;
+ 
+-    if (!p->vo_mac.window) {
++    CGSize size = p->vo_mac.framePixelSize;
++
++    if (size.width < 1 || size.height < 1) {
+         return false;
+     }
+-    CGSize size = p->vo_mac.window.framePixel.size;
+ 
+     return ra_vk_ctx_resize(ctx, (int)size.width, (int)size.height);
+ }

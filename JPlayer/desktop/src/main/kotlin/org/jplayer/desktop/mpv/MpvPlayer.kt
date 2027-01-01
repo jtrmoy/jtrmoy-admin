@@ -8,11 +8,15 @@ import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import java.io.File
 
-class MpvPlayer {
+class MpvPlayer(
+    private val macView: Pointer? = null,
+    decoderMode: String = "AUTO",
+) {
     private val lib = MpvLib.load()
     private val handle: Pointer = lib.mpv_create() ?: error("mpv_create failed")
     private var render: Pointer? = null
     private val renderLib: MpvRenderLib? = runCatching { MpvRenderLib.load() }.getOrNull()
+    val metalOutput: Boolean = macView != null && Pointer.nativeValue(macView) != 0L
 
     var width: Int = 960
         private set
@@ -20,13 +24,45 @@ class MpvPlayer {
         private set
 
     init {
-        lib.mpv_set_option_string(handle, "vo", "libmpv")
-        lib.mpv_set_option_string(handle, "hwdec", "auto")
+        // Keep the demuxer cache small. This machine class includes 8 GB Macs.
+        lib.mpv_set_option_string(handle, "demuxer-max-bytes", "32MiB")
+        lib.mpv_set_option_string(handle, "demuxer-max-back-bytes", "12MiB")
+        lib.mpv_set_option_string(handle, "demuxer-readahead-secs", "4")
+        lib.mpv_set_option_string(handle, "cache-secs", "8")
         lib.mpv_set_option_string(handle, "keep-open", "yes")
         lib.mpv_set_option_string(handle, "osc", "no")
         lib.mpv_set_option_string(handle, "input-default-bindings", "no")
+        lib.mpv_set_option_string(handle, "video-sync", "display-resample")
+        lib.mpv_set_option_string(handle, "interpolation", "no")
+        val hwdec = when (decoderMode) {
+            "SOFTWARE" -> "no"
+            "HARDWARE" -> if (metalOutput || isMac()) "videotoolbox" else "auto"
+            else -> if (isMac()) "videotoolbox" else "auto"
+        }
+        lib.mpv_set_option_string(handle, "hwdec", hwdec)
+        lib.mpv_set_option_string(handle, "hwdec-codecs", "h264,hevc,prores,av1,vp9")
+        if (metalOutput) {
+            // gpu-next on macvk presents through a CAMetalLayer backed by Metal.
+            lib.mpv_set_option_string(handle, "vo", "gpu-next")
+            lib.mpv_set_option_string(handle, "gpu-api", "vulkan")
+            lib.mpv_set_option_string(handle, "gpu-context", "macvk")
+            lib.mpv_set_option_string(handle, "wid", Pointer.nativeValue(macView).toString())
+            lib.mpv_set_option_string(handle, "target-colorspace-hint", "yes")
+            lib.mpv_set_option_string(handle, "target-trc", "auto")
+            lib.mpv_set_option_string(handle, "target-prim", "auto")
+            lib.mpv_set_option_string(handle, "tone-mapping", "auto")
+            lib.mpv_set_option_string(handle, "hdr-compute-peak", "yes")
+            lib.mpv_set_option_string(handle, "dither-depth", "auto")
+        } else {
+            lib.mpv_set_option_string(handle, "vo", "libmpv")
+        }
         check(lib.mpv_initialize(handle) >= 0) { "mpv_initialize failed" }
-        createRenderer()
+        if (!metalOutput) createRenderer()
+    }
+
+    fun setBrightness(fraction: Float) {
+        val value = ((fraction.coerceIn(0.2f, 1f) - 1f) * 100f).toInt()
+        lib.mpv_set_property_string(handle, "brightness", value.toString())
     }
 
     fun open(target: String, userAgent: String) {
@@ -89,8 +125,10 @@ class MpvPlayer {
     fun renderFrame(targetWidth: Int, targetHeight: Int): BufferedImage? {
         val renderer = render ?: return null
         val api = renderLib ?: return null
-        val w = targetWidth.coerceAtLeast(2)
-        val h = targetHeight.coerceAtLeast(2)
+        // Software frames stay modest so a Retina window does not allocate a full-size buffer.
+        val scale = minOf(1.0, 1280.0 / targetWidth.coerceAtLeast(1), 720.0 / targetHeight.coerceAtLeast(1))
+        val w = (targetWidth * scale).toInt().coerceAtLeast(2)
+        val h = (targetHeight * scale).toInt().coerceAtLeast(2)
         width = w
         height = h
         val stride = w * 4
@@ -188,5 +226,7 @@ interface MpvRenderLib : Library {
         }
     }
 }
+
+private fun isMac(): Boolean = System.getProperty("os.name").lowercase().contains("mac")
 
 private inline fun <T> Memory.use(block: (Memory) -> T): T = block(this)
